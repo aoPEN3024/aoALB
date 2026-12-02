@@ -530,6 +530,8 @@ async function renderLedgers(main) {
   const list = await repo.listLedgers(trashed);
   const folders = trashed ? [] : await repo.listLedgerFolders();
   const title = h("input", { placeholder: "例：第1回 出来形写真", maxlength: 200 });
+  const slotsPerPage = h("select", { "aria-label": "1頁の写真枚数" },
+    h("option", { value: "3" }, "1頁3枚"), h("option", { value: "4" }, "1頁4枚"));
   const createFolder = async () => {
     const name = prompt("フォルダ名（例：出来形、品質管理、月別）", "");
     if (!name?.trim()) return;
@@ -578,8 +580,8 @@ async function renderLedgers(main) {
       h("div", { class: "tabs" },
         h("button", { class: trashed ? "" : "active", onclick: () => go("ledgers", { ledgerTrash: false }) }, "台帳"),
         h("button", { class: trashed ? "active" : "", onclick: () => go("ledgers", { ledgerTrash: true }) }, "ごみ箱")),
-      trashed ? null : h("div", { class: "row wrap" }, h("button", { onclick: createFolder }, "＋ フォルダを作る"), title, h("button", { class: "primary", onclick: async () => {
-        try { const l = await repo.createLedger(title.value || `台帳 ${new Date().toLocaleDateString("ja-JP")}`); go("editor", { ledgerUuid: l.uuid }); } catch (e) { toast(message(e), "error"); }
+      trashed ? null : h("div", { class: "row wrap" }, h("button", { onclick: createFolder }, "＋ フォルダを作る"), title, slotsPerPage, h("button", { class: "primary", onclick: async () => {
+        try { const l = await repo.createLedger(title.value || `台帳 ${new Date().toLocaleDateString("ja-JP")}`, Number(slotsPerPage.value)); go("editor", { ledgerUuid: l.uuid }); } catch (e) { toast(message(e), "error"); }
       } }, "台帳を作る"))),
     trashed ? (list.length ? ledgerTable(list) : h("p", { class: "muted empty" }, "ごみ箱は空です。"))
       : (list.length || folders.length ? h("div", { class: "ledger-folders" }, ...groups, folderPanel(null, unclassified))
@@ -709,6 +711,7 @@ async function renderEditor(main) {
   const center = h("section", { class: "ed-center" },
     h("div", { class: "toolbar" },
       h("input", { class: "title-input", value: detail.title, maxlength: 200, onchange: e => exec([{ op: "SetTitle", title: e.target.value }]) }),
+      h("span", { class: "muted ledger-layout-label" }, detail.template === "construction-4" ? "1頁4枚" : "1頁3枚"),
       h("div", { class: "tabs" },
         h("button", { class: detail.viewMode === "single" ? "active" : "", onclick: e => { exec([{ op: "SetViewMode", mode: "single" }]); e.target.parentElement.querySelectorAll("button").forEach(b => b.classList.toggle("active", b === e.target)); } }, "1ページ"),
         h("button", { class: detail.viewMode === "spread" ? "active" : "", onclick: e => { exec([{ op: "SetViewMode", mode: "spread" }]); e.target.parentElement.querySelectorAll("button").forEach(b => b.classList.toggle("active", b === e.target)); } }, "見開き")),
@@ -788,7 +791,7 @@ async function renderEditor(main) {
     releaseThumbs(frame);
     const i = L.detail.pages.indexOf(p);
     pageSig.set(p.uuid, sigOf(p));
-    const page = h("div", { class: `page ${p.kind}` });
+    const page = h("div", { class: `page ${p.kind}${p.kind === "photo" ? ` slots-${p.slots.length}` : ""}` });
     if (p.kind === "photo") for (const s of p.slots) page.append(slotEl(s));
     else page.append(h("div", { class: "blank-page" }, "空白ページ"));
     page.append(h("div", { class: "page-no" }, `- ${i + 1} -`));

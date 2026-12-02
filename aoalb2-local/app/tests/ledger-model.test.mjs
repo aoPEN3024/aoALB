@@ -6,8 +6,8 @@ import { SaveQueue, SaveStatus } from "../ui/js/save-queue.js";
 
 let n = 0;
 const id = () => `id-${++n}`;
-const page = () => ({ uuid: id(), kind: "photo", position: 1, slots: [0, 1, 2].map(index => ({ uuid: id(), index, kind: "empty", photoUuid: null })) });
-const ledger = (pages = 1) => ({ uuid: "L", title: "台帳", showCover: true, cover: {}, viewMode: "single", captions: {}, pages: Array.from({ length: pages }, page) });
+const page = (slots = 3) => ({ uuid: id(), kind: "photo", position: 1, slots: Array.from({ length: slots }, (_, index) => ({ uuid: id(), index, kind: "empty", photoUuid: null })) });
+const ledger = (pages = 1, slots = 3) => ({ uuid: "L", title: "台帳", template: `construction-${slots}`, showCover: true, cover: {}, viewMode: "single", captions: {}, pages: Array.from({ length: pages }, () => page(slots)) });
 const contents = d => orderedSlots(d).map(s => (s.kind === "blank" ? "B" : s.photoUuid));
 const P = i => `photo-${i}`;
 
@@ -42,6 +42,17 @@ test("空白の挿入と詰め、ページ追加・削除・並べ替え", () =>
   d = applyLocal(d, [{ op: "DeletePage", page: p2 }], { deletedPages: deleted }).detail;
   assert.equal(d.pages.length, 1);
   assert.throws(() => applyLocal(d, [{ op: "DeletePage", page: d.pages[0].uuid }]), /最後の1ページ/);
+});
+
+test("4枚つづりは連続配置とページ追加でも4枠を維持", () => {
+  let d = ledger(1, 4);
+  const first = d.pages[0].slots[0].uuid;
+  d = applyLocal(d, [{ op: "PlaceMany", from: first, photos: [P(1), P(2), P(3), P(4), P(5)] }], { idGen: id }).detail;
+  assert.equal(d.pages.length, 2);
+  assert.deepEqual(d.pages.map(p => p.slots.length), [4, 4]);
+  d = applyLocal(d, [{ op: "AddPage", blank: false }], { idGen: id }).detail;
+  assert.equal(d.pages.at(-1).slots.length, 4);
+  assert.deepEqual(contents(d).slice(0, 5), [P(1), P(2), P(3), P(4), P(5)]);
 });
 
 test("元に戻す・やり直す（差分から逆操作を作る）", () => {

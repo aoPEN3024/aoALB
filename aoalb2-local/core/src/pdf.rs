@@ -3,7 +3,7 @@
 //! - 原寸JPEGをデコード・再圧縮せず、そのままPDFへ埋め込む（DCTDecode）。メモリには1枚分のバッファしか持たない。
 //! - EXIFの向きは画像を書き換えず、PDFの座標変換で補正する。
 //! - 書出し中は `*.partial` に書き、完成後に名前を確定する（途中失敗を完成品として残さない）。
-//! - レイアウトは現行aoALBの印刷CSS（A4縦・1ページ3枠・写真68.3%／文言31.7%）に合わせる。
+//! - レイアウトはA4縦・1ページ3枠または4枠・写真68.3%／文言31.7%。
 //! - 日本語はアプリに同梱した BIZ UDゴシック（SIL OFL 1.1、fonts/ 参照）から使用文字だけを抜き出して埋め込む。
 //!   端末や閲覧ソフトのフォントには依存しない。収録外の文字は「〓」にして警告する。
 
@@ -31,6 +31,7 @@ const PAD_R: f64 = 14.0;
 const PAD_L: f64 = 24.0;
 const GAP: f64 = 2.0;
 const SLOT_H: f64 = 87.4;
+const PHOTO_CONTENT_H: f64 = SLOT_H * 3.0 + GAP * 2.0;
 const PHOTO_RATIO: f64 = 0.683;
 const FONT_STEPS: [f64; 6] = [10.5, 10.0, 9.5, 9.0, 8.5, 8.0];
 
@@ -515,9 +516,11 @@ pub fn export_ledger_pdf_with(
             let mut c = Content::new();
             let mut xobjs = String::new();
             if page.kind == "photo" {
+                let slot_count = page.slots.len().max(1) as f64;
+                let slot_h = (PHOTO_CONTENT_H - GAP * (slot_count - 1.0)) / slot_count;
                 for slot in &page.slots {
-                    let top = PAGE_H - PAD_T - slot.index as f64 * (SLOT_H + GAP);
-                    let y = top - SLOT_H;
+                    let top = PAGE_H - PAD_T - slot.index as f64 * (slot_h + GAP);
+                    let y = top - slot_h;
                     let x = PAD_L;
                     if let Some(pid) = &slot.photo_uuid {
                         match by_id.get(pid) {
@@ -556,8 +559,8 @@ pub fn export_ledger_pdf_with(
                                         pdf.raw(b"\nendstream\nendobj\n")?;
                                         let name = format!("Im{id}");
                                         xobjs.push_str(&format!(" /{name} {id} 0 R"));
-                                        c.fill(x, y, photo_w, SLOT_H, 0.0);
-                                        c.image(&name, image_matrix(row.orientation, row.width as f64, row.height as f64, x, y, photo_w, SLOT_H));
+                                        c.fill(x, y, photo_w, slot_h, 0.0);
+                                        c.image(&name, image_matrix(row.orientation, row.width as f64, row.height as f64, x, y, photo_w, slot_h));
                                         images += 1;
                                     }
                                     Err(_) => {
@@ -567,7 +570,7 @@ pub fn export_ledger_pdf_with(
                                     }
                                 }
                                 let (k, s, b) = resolve_caption(&detail, row);
-                                if !draw_caption(&mut c, &mut font, &Area { x: x + photo_w, y_top: top, w: cap_w, h: SLOT_H }, (&k, &s, &b)) {
+                                if !draw_caption(&mut c, &mut font, &Area { x: x + photo_w, y_top: top, w: cap_w, h: slot_h }, (&k, &s, &b)) {
                                     warnings.push(PdfWarning {
                                         page: pi + 1,
                                         slot: slot.index as usize + 1,
@@ -580,9 +583,9 @@ pub fn export_ledger_pdf_with(
                             }
                         }
                     } else {
-                        draw_caption(&mut c, &mut font, &Area { x: x + photo_w, y_top: top, w: cap_w, h: SLOT_H }, ("", "", ""));
+                        draw_caption(&mut c, &mut font, &Area { x: x + photo_w, y_top: top, w: cap_w, h: slot_h }, ("", "", ""));
                     }
-                    c.rect(x, y, photo_w + cap_w, SLOT_H, 0.45);
+                    c.rect(x, y, photo_w + cap_w, slot_h, 0.45);
                     c.line(x + photo_w, y, x + photo_w, top, 0.45, false);
                 }
             }

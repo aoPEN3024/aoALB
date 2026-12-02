@@ -26,7 +26,7 @@ fn main() {
     }
     photos::import(&mut p, &ImportSource::Files { paths: files }, ImportOptions::default(), &Cancel::new(), &mut |_| {}).unwrap();
     let ids: Vec<String> = photos::list_photos(&p.conn, &PhotoFilter::default()).unwrap().into_iter().map(|x| x.uuid).collect();
-    let l = ledger::create(&mut p, "第1回 塗装工事写真", 1).unwrap();
+    let l = ledger::create(&mut p, "第1回 塗装工事写真", 1, 3).unwrap();
     let s0 = l.pages[0].slots[0].uuid.clone();
     let r = ledger::apply_ops(&mut p, &l.uuid, &[Op::PlaceMany { from: s0, photos: ids.clone() }]).unwrap();
     let s = r.detail.pages[1].slots[0].uuid.clone();

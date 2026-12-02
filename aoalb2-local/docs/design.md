@@ -87,7 +87,7 @@
 | `classification_templates` / `recent_classifications` | | 分類テンプレート・最近使った分類 |
 | `ledgers` | uuid, title, show_cover, cover_json, view_mode, created_at, updated_at, revision, deleted_at | 台帳（削除＝ごみ箱） |
 | `ledger_pages` | uuid, ledger_uuid, position（実数・中間値で並べ替え）, kind（photo/blank）, revision, deleted_at | ページ。並べ替えで他ページを書き換えない |
-| `ledger_slots` | uuid, page_uuid, slot_index(0-2), kind（empty/photo/blank）, photo_uuid, revision | 枠。**(ledger, photo) の部分一意索引**で同じ台帳への重複配置を防ぐ |
+| `ledger_slots` | uuid, page_uuid, slot_index(0-3), kind（empty/photo/blank）, photo_uuid, revision | 枠。**(ledger, photo) の部分一意索引**で同じ台帳への重複配置を防ぐ |
 | `ledger_captions` | ledger_uuid, photo_uuid, koushu, sokuten, body（NULL＝自動） | 写真ごとの台帳文言。未配置へ戻しても保持 |
 
 将来のクラウド対応に備え、全ての実体に UUID・createdAt・updatedAt・revision・deletedAt を持たせ、工事に formatVersion・世代番号を持たせた。ただし現在のローカル操作では使わない（複雑にしない）。
@@ -155,7 +155,7 @@
 ## 10. PDF・印刷
 
 - 中核で直接PDFを書く。原寸JPEGを**デコード・再圧縮せず**そのまま埋め込み（DCTDecode）、1ページずつ書いてメモリには1枚分しか持たない。
-- レイアウトは現行aoALBの印刷CSS（A4縦、余白 上20・右14・下11・左24mm、1ページ3枠、写真68.3％／文言31.7％、工種・測点・本文と点線、表紙）に合わせ、ページ番号を追加。
+- レイアウトはA4縦、余白 上20・右14・下11・左24mm、1ページ3枠または4枠、写真68.3％／文言31.7％、工種・測点・本文と点線、表紙。既存台帳は3枠を維持し、新規作成時に選択する。
 - 日本語：アプリに組み込んだ BIZ UDゴシック（SIL OFL 1.1、`core/fonts/`）から使った文字だけを抜き出して必ず埋め込む。端末・閲覧ソフトのフォントには依存しない。コピー・検索用の文字対応表も付ける。収録外の文字（BMP外の漢字・絵文字・外字）は「〓」にして警告する。
 - 文言は枠に収まるよう10.5→8ptまで縮小、8ptでも収まらなければ途中まで表示して警告。行頭禁則あり。
 - 進捗・キャンセル、`*.partial` → 完成後に改名。原寸がない・ごみ箱の写真・長文は「何ページの何枠目」で案内。

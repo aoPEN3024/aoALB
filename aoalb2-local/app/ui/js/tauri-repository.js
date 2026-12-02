@@ -47,7 +47,7 @@ export class TauriRepository {
   renameLedgerFolder(uuid, name) { return call("ledger_folder_rename", { uuid, name }); }
   deleteLedgerFolder(uuid) { return call("ledger_folder_delete", { uuid }); }
   moveLedgerToFolder(ledgerUuid, folderUuid = null) { return call("ledger_move_to_folder", { ledgerUuid, folderUuid }); }
-  createLedger(title) { return call("ledger_create", { title }); }
+  createLedger(title, slotsPerPage = 3) { return call("ledger_create", { title, slotsPerPage }); }
   ledgerDetail(uuid) { return call("ledger_detail", { uuid }); }
   applyLedgerOps(uuid, ops) { return call("ledger_apply", { uuid, ops }); }
   trashLedger(uuid) { return call("ledger_trash", { uuid }); }

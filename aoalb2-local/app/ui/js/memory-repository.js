@@ -227,11 +227,12 @@ export class MemoryRepository {
     if (folderId && !this.ledgerFolders.some(f => f.uuid === folderId)) throw err("移動先のフォルダが見つかりません。", "not_found");
     if (folderId) this.ledgerAssignments.set(ledgerId, folderId); else this.ledgerAssignments.delete(ledgerId);
   }
-  async createLedger(title) {
+  async createLedger(title, slotsPerPage = 3) {
     if (!String(title).trim()) throw err("台帳名を入力してください。");
-    const l = { uuid: uuid(), title: title.trim(), template: "construction-3", showCover: true, cover: { title: "工事写真帳", koushu: "", project: this.project.name, contractor: this.project.contractor },
+    if (![3, 4].includes(Number(slotsPerPage))) throw err("1頁の写真枚数は3枚または4枚を選んでください。");
+    const l = { uuid: uuid(), title: title.trim(), template: `construction-${slotsPerPage}`, showCover: true, cover: { title: "工事写真帳", koushu: "", project: this.project.name, contractor: this.project.contractor },
       viewMode: "single", createdAt: now(), updatedAt: now(), revision: 1, deletedAt: null, captions: {},
-      pages: [{ uuid: uuid(), kind: "photo", position: 1, slots: [0, 1, 2].map(index => ({ uuid: uuid(), index, kind: "empty", photoUuid: null })) }] };
+      pages: [{ uuid: uuid(), kind: "photo", position: 1, slots: Array.from({ length: Number(slotsPerPage) }, (_, index) => ({ uuid: uuid(), index, kind: "empty", photoUuid: null })) }] };
     this.ledgers.set(l.uuid, l);
     return clone(l);
   }

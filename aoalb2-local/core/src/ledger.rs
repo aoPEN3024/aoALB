@@ -403,7 +403,10 @@ pub fn create(project: &mut Project, title: &str, initial_pages: usize, slots_pe
     let cover = json!({"title": "工事写真帳", "koushu": "", "project": info.name, "contractor": info.contractor});
     let tx = project.conn.transaction()?;
     let template = format!("construction-{slots_per_page}");
-    tx.execute("insert into ledgers(uuid, title, template, cover_json, created_at, updated_at) values(?1, ?2, ?3, ?4, ?5, ?5)", params![uuid, title, template, cover.to_string(), ts])?;
+    tx.execute(
+        "insert into ledgers(uuid, title, template, cover_json, created_at, updated_at) values(?1, ?2, ?3, ?4, ?5, ?5)",
+        params![uuid, title, template, cover.to_string(), ts],
+    )?;
     for i in 0..initial_pages.max(1) {
         insert_page(&tx, &uuid, &util::new_uuid(), (i + 1) as f64, false, slots_per_page)?;
     }
@@ -421,7 +424,11 @@ fn check_slots_per_page(value: i64) -> Result<i64> {
 }
 
 fn slots_per_page_from_template(template: &str) -> i64 {
-    template.strip_prefix("construction-").and_then(|v| v.parse().ok()).filter(|v| (DEFAULT_SLOTS_PER_PAGE..=MAX_SLOTS_PER_PAGE).contains(v)).unwrap_or(DEFAULT_SLOTS_PER_PAGE)
+    template
+        .strip_prefix("construction-")
+        .and_then(|v| v.parse().ok())
+        .filter(|v| (DEFAULT_SLOTS_PER_PAGE..=MAX_SLOTS_PER_PAGE).contains(v))
+        .unwrap_or(DEFAULT_SLOTS_PER_PAGE)
 }
 
 fn check_title(title: &str) -> Result<String> {

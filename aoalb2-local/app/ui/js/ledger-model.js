@@ -3,7 +3,7 @@
 // - computeInverse: 変更前後の差分から「元に戻す」操作を作る。やり直しも同じ仕組みで作る。
 // 保存先（ローカル／将来のクラウド）には依存しない。
 
-export const SLOTS_PER_PAGE = 3;
+export const DEFAULT_SLOTS_PER_PAGE = 3;
 export const CAPTION_LIMITS = { koushu: 200, sokuten: 200, body: 1000 };
 
 export const clone = d => (typeof structuredClone === "function" ? structuredClone(d) : JSON.parse(JSON.stringify(d)));
@@ -32,9 +32,14 @@ export function isStructural(op) {
 
 function set(slot, kind, photoUuid = null) { slot.kind = kind; slot.photoUuid = kind === "photo" ? photoUuid : null; }
 
-function newPage(idGen, blank) {
+export function slotsPerPage(detail) {
+  const value = Number(String(detail?.template || "").replace("construction-", ""));
+  return value === 4 ? 4 : DEFAULT_SLOTS_PER_PAGE;
+}
+
+function newPage(idGen, blank, count) {
   const uuid = idGen();
-  return { uuid, kind: blank ? "blank" : "photo", position: 0, slots: blank ? [] : [0, 1, 2].map(index => ({ uuid: idGen(), index, kind: "empty", photoUuid: null })) };
+  return { uuid, kind: blank ? "blank" : "photo", position: 0, slots: blank ? [] : Array.from({ length: count }, (_, index) => ({ uuid: idGen(), index, kind: "empty", photoUuid: null })) };
 }
 
 function renumber(detail) { detail.pages.forEach((p, i) => { p.position = i + 1; }); }
@@ -83,7 +88,7 @@ export function applyLocal(detail, ops, opts = {}) {
         const i = list.findIndex(s => s.uuid === op.slot);
         if (i < 0) throw new LedgerOpError("枠が見つかりません。");
         let stop = list.findIndex((s, k) => k >= i && s.kind === "empty");
-        if (stop < 0) { d.pages.push(newPage(idGen, false)); renumber(d); list = orderedSlots(d); stop = list.length - SLOTS_PER_PAGE; }
+        if (stop < 0) { const count = slotsPerPage(d); d.pages.push(newPage(idGen, false, count)); renumber(d); list = orderedSlots(d); stop = list.length - count; }
         for (let k = stop; k > i; k--) set(list[k], list[k - 1].kind, list[k - 1].photoUuid);
         set(list[i], "blank");
         break;
@@ -106,14 +111,14 @@ export function applyLocal(detail, ops, opts = {}) {
         for (const photo of op.photos) {
           if (opts.trashedPhotos?.has(photo)) throw new LedgerOpError("ごみ箱にある写真は配置できません。");
           if (slotOfPhoto(d, photo)) { skipped.push(photo); continue; }
-          if (n >= free.length) { const p = newPage(idGen, false); d.pages.push(p); free.push(...p.slots); }
+          if (n >= free.length) { const p = newPage(idGen, false, slotsPerPage(d)); d.pages.push(p); free.push(...p.slots); }
           set(free[n++], "photo", photo);
         }
         renumber(d);
         break;
       }
       case "AddPage": {
-        const p = newPage(() => idGen(), op.blank);
+        const p = newPage(() => idGen(), op.blank, slotsPerPage(d));
         if (op.page) p.uuid = op.page;
         const at = op.after ? d.pages.findIndex(x => x.uuid === op.after) + 1 : d.pages.length;
         d.pages.splice(at, 0, p);

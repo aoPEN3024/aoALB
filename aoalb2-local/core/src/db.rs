@@ -5,7 +5,7 @@ use crate::error::{AppError, Result};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::path::Path;
 
-pub const SCHEMA_VERSION: i64 = 1;
+pub const SCHEMA_VERSION: i64 = 2;
 
 const MIGRATION_1: &str = r#"
 create table meta (
@@ -143,7 +143,7 @@ create table ledger_slots (
   uuid text primary key,
   page_uuid text not null references ledger_pages(uuid),
   ledger_uuid text not null references ledgers(uuid),
-  slot_index integer not null check (slot_index between 0 and 2),
+  slot_index integer not null check (slot_index between 0 and 3),
   kind text not null default 'empty' check (kind in ('empty', 'photo', 'blank')),
   photo_uuid text references photos(uuid),
   updated_at text not null,
@@ -166,6 +166,31 @@ create table ledger_captions (
 );
 "#;
 
+// 1頁4枚つづりを追加する。既存行はそのままコピーし、許容する枠番号だけを0..3へ広げる。
+const MIGRATION_2: &str = r#"
+alter table ledger_slots rename to ledger_slots_v1;
+
+create table ledger_slots (
+  uuid text primary key,
+  page_uuid text not null references ledger_pages(uuid),
+  ledger_uuid text not null references ledgers(uuid),
+  slot_index integer not null check (slot_index between 0 and 3),
+  kind text not null default 'empty' check (kind in ('empty', 'photo', 'blank')),
+  photo_uuid text references photos(uuid),
+  updated_at text not null,
+  revision integer not null default 1,
+  check ((kind = 'photo') = (photo_uuid is not null))
+);
+
+insert into ledger_slots(uuid, page_uuid, ledger_uuid, slot_index, kind, photo_uuid, updated_at, revision)
+select uuid, page_uuid, ledger_uuid, slot_index, kind, photo_uuid, updated_at, revision from ledger_slots_v1;
+
+drop table ledger_slots_v1;
+create unique index ledger_slots_page_idx on ledger_slots(page_uuid, slot_index);
+create unique index ledger_slots_photo_once_idx on ledger_slots(ledger_uuid, photo_uuid) where photo_uuid is not null;
+create index ledger_slots_photo_idx on ledger_slots(photo_uuid) where photo_uuid is not null;
+"#;
+
 pub fn open(path: &Path) -> Result<Connection> {
     let conn = Connection::open(path)?;
     configure(&conn)?;
@@ -182,7 +207,7 @@ pub fn configure(conn: &Connection) -> Result<()> {
 }
 
 pub fn migrate(conn: &mut Connection) -> Result<()> {
-    let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    let mut version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
     if version > SCHEMA_VERSION {
         return Err(AppError::invalid("この工事は新しい版のアプリで作成されています。アプリを更新してください。")
             .with_detail(format!("schema {version} > {SCHEMA_VERSION}")));
@@ -191,6 +216,13 @@ pub fn migrate(conn: &mut Connection) -> Result<()> {
         let tx = conn.transaction()?;
         tx.execute_batch(MIGRATION_1)?;
         tx.pragma_update(None, "user_version", 1)?;
+        tx.commit()?;
+        version = 1;
+    }
+    if version < 2 {
+        let tx = conn.transaction()?;
+        tx.execute_batch(MIGRATION_2)?;
+        tx.pragma_update(None, "user_version", 2)?;
         tx.commit()?;
     }
     Ok(())

@@ -9,7 +9,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, HashSet};
 
-pub const SLOTS_PER_PAGE: i64 = 3;
+pub const DEFAULT_SLOTS_PER_PAGE: i64 = 3;
+pub const MAX_SLOTS_PER_PAGE: i64 = 4;
 pub const MAX_TITLE: usize = 200;
 pub const MAX_FOLDER_NAME: usize = 100;
 pub const MAX_FOLDERS: usize = 1000;
@@ -393,20 +394,41 @@ pub fn detail(conn: &Connection, uuid: &str) -> Result<LedgerDetail> {
 
 // ------------------------------------------------------------------ 作成・ごみ箱
 
-pub fn create(project: &mut Project, title: &str, initial_pages: usize) -> Result<LedgerDetail> {
+pub fn create(project: &mut Project, title: &str, initial_pages: usize, slots_per_page: i64) -> Result<LedgerDetail> {
     let title = check_title(title)?;
+    let slots_per_page = check_slots_per_page(slots_per_page)?;
     let info = project.info()?;
     let uuid = util::new_uuid();
     let ts = now();
     let cover = json!({"title": "工事写真帳", "koushu": "", "project": info.name, "contractor": info.contractor});
     let tx = project.conn.transaction()?;
-    tx.execute("insert into ledgers(uuid, title, cover_json, created_at, updated_at) values(?1, ?2, ?3, ?4, ?4)", params![uuid, title, cover.to_string(), ts])?;
+    let template = format!("construction-{slots_per_page}");
+    tx.execute(
+        "insert into ledgers(uuid, title, template, cover_json, created_at, updated_at) values(?1, ?2, ?3, ?4, ?5, ?5)",
+        params![uuid, title, template, cover.to_string(), ts],
+    )?;
     for i in 0..initial_pages.max(1) {
-        insert_page(&tx, &uuid, &util::new_uuid(), (i + 1) as f64, false)?;
+        insert_page(&tx, &uuid, &util::new_uuid(), (i + 1) as f64, false, slots_per_page)?;
     }
     Project::touch(&tx, &project.device_id)?;
     tx.commit()?;
     detail(&project.conn, &uuid)
+}
+
+fn check_slots_per_page(value: i64) -> Result<i64> {
+    if (DEFAULT_SLOTS_PER_PAGE..=MAX_SLOTS_PER_PAGE).contains(&value) {
+        Ok(value)
+    } else {
+        Err(AppError::invalid("1頁の写真枚数は3枚または4枚を選んでください。"))
+    }
+}
+
+fn slots_per_page_from_template(template: &str) -> i64 {
+    template
+        .strip_prefix("construction-")
+        .and_then(|v| v.parse().ok())
+        .filter(|v| (DEFAULT_SLOTS_PER_PAGE..=MAX_SLOTS_PER_PAGE).contains(v))
+        .unwrap_or(DEFAULT_SLOTS_PER_PAGE)
 }
 
 fn check_title(title: &str) -> Result<String> {
@@ -420,7 +442,7 @@ fn check_title(title: &str) -> Result<String> {
     Ok(t.into())
 }
 
-fn insert_page(tx: &Transaction, ledger: &str, page: &str, position: f64, blank: bool) -> Result<()> {
+fn insert_page(tx: &Transaction, ledger: &str, page: &str, position: f64, blank: bool, slots_per_page: i64) -> Result<()> {
     if !util::is_uuid(page) {
         return Err(AppError::invalid("ページの指定が正しくありません。"));
     }
@@ -430,7 +452,7 @@ fn insert_page(tx: &Transaction, ledger: &str, page: &str, position: f64, blank:
         params![page, ledger, position, if blank { "blank" } else { "photo" }, ts],
     )?;
     if !blank {
-        for i in 0..SLOTS_PER_PAGE {
+        for i in 0..check_slots_per_page(slots_per_page)? {
             tx.execute(
                 "insert into ledger_slots(uuid, page_uuid, ledger_uuid, slot_index, kind, updated_at) values(?1, ?2, ?3, ?4, 'empty', ?5)",
                 params![util::new_uuid(), page, ledger, i, ts],
@@ -553,6 +575,10 @@ struct Ctx<'a> {
 }
 
 impl Ctx<'_> {
+    fn slots_per_page(&self) -> Result<i64> {
+        let template: String = self.tx.query_row("select template from ledgers where uuid = ?1", [self.ledger], |r| r.get(0))?;
+        Ok(slots_per_page_from_template(&template))
+    }
     fn write(&mut self, slot: &str, kind: &str, photo: Option<&str>) -> Result<()> {
         self.tx.execute("update ledger_slots set kind = ?2, photo_uuid = ?3, updated_at = ?4, revision = revision + 1 where uuid = ?1 and (kind <> ?2 or photo_uuid is not ?3)",
             params![slot, kind, photo, now()])?;
@@ -595,7 +621,7 @@ impl Ctx<'_> {
     fn append_page(&mut self) -> Result<Vec<String>> {
         let max: f64 = self.tx.query_row("select coalesce(max(position), 0) from ledger_pages where ledger_uuid = ?1", [self.ledger], |r| r.get(0))?;
         let page = util::new_uuid();
-        insert_page(self.tx, self.ledger, &page, max.floor() + 1.0, false)?;
+        insert_page(self.tx, self.ledger, &page, max.floor() + 1.0, false, self.slots_per_page()?)?;
         self.pages += 1;
         let mut stmt = self.tx.prepare("select uuid from ledger_slots where page_uuid = ?1 order by slot_index")?;
         let ids = stmt.query_map([&page], |r| r.get(0))?.collect::<std::result::Result<_, _>>()?;
@@ -721,7 +747,7 @@ impl Ctx<'_> {
                         max + 1.0
                     }
                 };
-                insert_page(self.tx, self.ledger, &page, pos, *blank)?;
+                insert_page(self.tx, self.ledger, &page, pos, *blank, self.slots_per_page()?)?;
                 self.pages += 1;
             }
             Op::DeletePage { page } => {

@@ -143,7 +143,7 @@ fn main() {
         m.time("classify_all", || classify::apply(&mut p, &all, &ch1).unwrap());
     }
     // 台帳：全写真を配置（3枚/ページ）
-    let l = m.time("ledger_create", || ledger::create(&mut p, "計測台帳", 1).unwrap());
+    let l = m.time("ledger_create", || ledger::create(&mut p, "計測台帳", 1, 3).unwrap());
     if !ids.is_empty() {
         let s0 = l.pages[0].slots[0].uuid.clone();
         let r = m.time("ledger_place_all", || ledger::apply_ops(&mut p, &l.uuid, &[Op::PlaceMany { from: s0, photos: ids.clone() }]).unwrap());
@@ -165,11 +165,11 @@ fn main() {
         }
         // 他の台帳を増やして一覧
         for k in 0..9 {
-            ledger::create(&mut p, &format!("台帳{k}"), 2).unwrap();
+            ledger::create(&mut p, &format!("台帳{k}"), 2, 3).unwrap();
         }
         m.time("ledger_list_10", || ledger::list(&p.conn, false).unwrap());
         for k in 0..40 {
-            ledger::create(&mut p, &format!("追加台帳{k}"), 2).unwrap();
+            ledger::create(&mut p, &format!("追加台帳{k}"), 2, 3).unwrap();
         }
         m.time("ledger_list_50", || ledger::list(&p.conn, false).unwrap());
         let pdf_path = p.root.join("exports").join("計測台帳.pdf");

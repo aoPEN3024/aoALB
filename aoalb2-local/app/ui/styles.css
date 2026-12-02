@@ -118,6 +118,10 @@ dd { margin: 0; }
 .page.blank .blank-page { margin: auto; color: #b0b8c1; }
 .page-no { position: absolute; bottom: 8px; left: 0; right: 0; text-align: center; font-size: 10px; color: #555; }
 .slot { flex: 0 0 216px; height: 216px; display: grid; grid-template-columns: 68.3% 31.7%; grid-template-rows: 100%; min-height: 0; border: 1.2px solid #111; cursor: pointer; outline: none; }
+.page.slots-4 .slot { flex-basis: 161px; height: 161px; }
+.page.slots-4 .slot-cap { font-size: 8.5px; }
+.page.slots-4 .slot-cap .cf { min-height: 22px; padding: 3px 4px; }
+.ledger-layout-label { white-space: nowrap; }
 .slot.selected { box-shadow: 0 0 0 3px var(--sel); }
 .slot.drop { box-shadow: 0 0 0 3px var(--ok); background: #ecfdf3; }
 .slot-photo { background: #000; position: relative; display: flex; align-items: center; justify-content: center; overflow: hidden; min-height: 0; }

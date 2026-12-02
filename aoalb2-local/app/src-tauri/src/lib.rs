@@ -360,8 +360,8 @@ fn ledger_move_to_folder(state: State<AppState>, ledger_uuid: String, folder_uui
 }
 
 #[tauri::command]
-fn ledger_create(state: State<AppState>, title: String) -> Res<ledger::LedgerDetail> {
-    with_project(&state, |p| ledger::create(p, &title, 1))
+fn ledger_create(state: State<AppState>, title: String, slots_per_page: i64) -> Res<ledger::LedgerDetail> {
+    with_project(&state, |p| ledger::create(p, &title, 1, slots_per_page))
 }
 
 #[tauri::command]

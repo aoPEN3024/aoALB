@@ -365,7 +365,7 @@ fn ledger_with_photos(t: &Path, n: usize) -> (Project, String, Vec<String>) {
     let mut p = new_project(t, "台帳工事");
     import_files(&mut p, write_photos(&t.join("src"), n));
     let ids: Vec<String> = photos::list_photos(&p.conn, &PhotoFilter::default()).unwrap().into_iter().map(|x| x.uuid).collect();
-    let l = ledger::create(&mut p, "第1回 台帳", 1).unwrap();
+    let l = ledger::create(&mut p, "第1回 台帳", 1, 3).unwrap();
     (p, l.uuid, ids)
 }
 
@@ -454,6 +454,41 @@ fn ledger_place_swap_move_blank_pages_and_incremental_writes() {
 }
 
 #[test]
+fn four_photo_ledger_keeps_layout_for_pages_placement_duplicate_and_pdf() {
+    let t = tempfile::tempdir().unwrap();
+    let mut p = new_project(t.path(), "4枚つづり工事");
+    import_files(&mut p, write_photos(&t.path().join("four-src"), 9));
+    let ids: Vec<String> = photos::list_photos(&p.conn, &PhotoFilter::default()).unwrap().into_iter().map(|x| x.uuid).collect();
+
+    let l = ledger::create(&mut p, "4枚台帳", 1, 4).unwrap();
+    assert_eq!(l.template, "construction-4");
+    assert_eq!(l.pages[0].slots.len(), 4);
+    assert_eq!(l.pages[0].slots.iter().map(|s| s.index).collect::<Vec<_>>(), vec![0, 1, 2, 3]);
+
+    let first = l.pages[0].slots[0].uuid.clone();
+    let placed = ledger::apply_ops(&mut p, &l.uuid, &[Op::PlaceMany { from: first, photos: ids.clone() }]).unwrap();
+    assert_eq!(placed.detail.pages.len(), 3);
+    assert!(placed.detail.pages.iter().all(|page| page.slots.len() == 4));
+    assert_eq!(placed.detail.pages.iter().flat_map(|page| &page.slots).filter(|slot| slot.photo_uuid.is_some()).count(), 9);
+
+    let added = ledger::apply_ops(&mut p, &l.uuid, &[Op::AddPage { page: None, after: None, blank: false }]).unwrap();
+    assert_eq!(added.detail.pages.last().unwrap().slots.len(), 4);
+
+    let copied = ledger::duplicate(&mut p, &l.uuid, "4枚台帳の複製").unwrap();
+    assert_eq!(copied.template, "construction-4");
+    assert!(copied.pages.iter().filter(|page| page.kind == "photo").all(|page| page.slots.len() == 4));
+
+    let out = t.path().join("four.pdf");
+    let report = pdf::export_ledger_pdf(&p, &l.uuid, &out, &Cancel::new(), &mut noop()).unwrap();
+    assert_eq!(report.images, 9);
+    assert!(out.metadata().unwrap().len() > 0);
+
+    assert!(ledger::create(&mut p, "不正", 1, 5).is_err());
+    let three = ledger::create(&mut p, "従来3枚", 1, 3).unwrap();
+    assert_eq!(three.pages[0].slots.len(), 3);
+}
+
+#[test]
 fn ledger_trash_restore_purge_never_touch_photos() {
     let t = tempfile::tempdir().unwrap();
     let (mut p, l, ids) = ledger_with_photos(t.path(), 4);
@@ -482,8 +517,8 @@ fn ledger_trash_restore_purge_never_touch_photos() {
 fn ledger_folders_are_non_destructive_and_persist() {
     let t = tempfile::tempdir().unwrap();
     let mut p = new_project(t.path(), "台帳整理工事");
-    let a = ledger::create(&mut p, "出来形台帳", 1).unwrap();
-    let b = ledger::create(&mut p, "品質台帳", 1).unwrap();
+    let a = ledger::create(&mut p, "出来形台帳", 1, 3).unwrap();
+    let b = ledger::create(&mut p, "品質台帳", 1, 3).unwrap();
     assert!(ledger::list(&p.conn, false).unwrap().iter().all(|l| l.folder_uuid.is_none()));
 
     let done = ledger::create_folder(&mut p, "完了分").unwrap();
@@ -927,7 +962,7 @@ fn restore_old_backup_keeps_later_photos() {
     let t = tempfile::tempdir().unwrap();
     let mut p = new_project(t.path(), "復元工事");
     import_files(&mut p, write_photos(&t.path().join("src1"), 2));
-    let l = ledger::create(&mut p, "台帳", 1).unwrap();
+    let l = ledger::create(&mut p, "台帳", 1, 3).unwrap();
     let b = backup::create(&p, backup::Reason::Manual).unwrap();
     // バックアップ後に取り込んだ写真（aoPIC 3枚＋一般 2枚）と分類の変更
     let zip = t.path().join("later.zip");

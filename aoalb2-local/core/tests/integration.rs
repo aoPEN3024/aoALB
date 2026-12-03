@@ -454,6 +454,40 @@ fn ledger_place_swap_move_blank_pages_and_incremental_writes() {
 }
 
 #[test]
+fn caption_history_separates_current_and_other_ledgers_and_deduplicates() {
+    let t = tempfile::tempdir().unwrap();
+    let (mut p, current, ids) = ledger_with_photos(t.path(), 5);
+    let other = ledger::create(&mut p, "別の台帳", 1, 3).unwrap();
+    let fields = |body: &str| {
+        let mut values = serde_json::Map::new();
+        values.insert("koushu".into(), serde_json::json!("塗装工"));
+        values.insert("sokuten".into(), serde_json::json!("P1"));
+        values.insert("body".into(), serde_json::json!(body));
+        values
+    };
+    ledger::apply_ops(
+        &mut p,
+        &current,
+        &[
+            Op::SetCaption { photo: ids[0].clone(), fields: fields("上塗り状況") },
+            Op::SetCaption { photo: ids[1].clone(), fields: fields("上塗り状況") },
+        ],
+    )
+    .unwrap();
+    ledger::apply_ops(&mut p, &other.uuid, &[Op::SetCaption { photo: ids[2].clone(), fields: fields("足場設置完了") }]).unwrap();
+
+    let history = ledger::caption_history(&p.conn, &current).unwrap();
+    assert_eq!(history.current.len(), 1);
+    assert_eq!(history.current[0].use_count, 2);
+    assert_eq!(history.current[0].body, "上塗り状況");
+    assert_eq!(history.other.len(), 1);
+    assert_eq!(history.other[0].ledger_title, "別の台帳");
+
+    ledger::trash(&mut p, &other.uuid).unwrap();
+    assert!(ledger::caption_history(&p.conn, &current).unwrap().other.is_empty(), "ごみ箱の台帳は候補に含めない");
+}
+
+#[test]
 fn four_photo_ledger_keeps_layout_for_pages_placement_duplicate_and_pdf() {
     let t = tempfile::tempdir().unwrap();
     let mut p = new_project(t.path(), "4枚つづり工事");

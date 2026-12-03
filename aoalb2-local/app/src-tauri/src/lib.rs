@@ -370,6 +370,11 @@ fn ledger_detail(state: State<AppState>, uuid: String) -> Res<ledger::LedgerDeta
 }
 
 #[tauri::command]
+fn ledger_caption_history(state: State<AppState>, uuid: String) -> Res<ledger::CaptionHistory> {
+    with_project(&state, |p| ledger::caption_history(&p.conn, &uuid))
+}
+
+#[tauri::command]
 fn ledger_apply(state: State<AppState>, uuid: String, ops: Vec<Op>) -> Res<ledger::ApplyResult> {
     with_project(&state, |p| ledger::apply_ops(p, &uuid, &ops))
 }
@@ -628,6 +633,7 @@ pub fn run() {
             ledger_move_to_folder,
             ledger_create,
             ledger_detail,
+            ledger_caption_history,
             ledger_apply,
             ledger_trash,
             ledger_restore,

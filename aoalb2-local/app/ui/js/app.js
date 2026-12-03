@@ -7,6 +7,7 @@ import { makeDraggable, onDrop } from "./pointer-drag.js";
 import { drawThumb, releaseCanvas } from "./thumb-loader.js";
 import { LeaveGuard, createExitHandler, describeOps } from "./leave-guard.js";
 import { candidateFromAopic, candidateFromOcr } from "./blackboard-reader.js";
+import { filterCaptionHistory, reusableCaptionFields } from "./caption-history.js";
 
 const repo = createRepository();
 const FIELDS = ["koushu", "shubetsu", "saibetsu", "sokuten", "tekiyo"];
@@ -620,8 +621,13 @@ async function renderEditor(main) {
   let detail;
   try { detail = await repo.ledgerDetail(uuid); } catch (e) { toast(message(e), "error"); return go("ledgers"); }
   if (detail.deletedAt) { toast("ごみ箱の台帳は編集できません。先に元に戻してください。", "error"); return go("ledgers"); }
-  const photosById = new Map((await repo.listPhotos({ ledgerUuid: uuid })).concat(await repo.listPhotos({ ledgerUuid: uuid, trashed: true })).map(p => [p.uuid, p]));
-  const L = state.ledger = { uuid, detail, confirmed: clone(detail), undo: [], redo: [], selectedSlot: null, photosById, queue: null, filter: { unplacedOnly: true } };
+  const [activePhotos, trashedPhotos, captionHistory] = await Promise.all([
+    repo.listPhotos({ ledgerUuid: uuid }),
+    repo.listPhotos({ ledgerUuid: uuid, trashed: true }),
+    repo.captionHistory(uuid).catch(() => ({ current: [], other: [] })),
+  ]);
+  const photosById = new Map(activePhotos.concat(trashedPhotos).map(p => [p.uuid, p]));
+  const L = state.ledger = { uuid, detail, confirmed: clone(detail), undo: [], redo: [], selectedSlot: null, photosById, captionHistory, queue: null, filter: { unplacedOnly: true } };
   state.selection.clear();
   const statusEl = document.getElementById("save-status");
   const showStatus = (s, err) => {
@@ -865,6 +871,35 @@ async function renderEditor(main) {
             c.manual[key] ? h("button", { class: "mini", onclick: () => exec([{ op: "SetCaption", photo: photo.uuid, fields: { [key]: null } }]) }, `自動に戻す（${auto || "空欄"}）`) : null);
         };
         const applyBlackboardFields = fields => exec([{ op: "SetCaption", photo: photo.uuid, fields }]);
+        const historyPanel = () => {
+          const allCount = L.captionHistory.current.length + L.captionHistory.other.length;
+          if (!allCount) return h("p", { class: "muted" }, "再利用できる保存済み文言はまだありません。");
+          const results = h("div", { class: "caption-history-results" });
+          const search = h("input", { type: "search", placeholder: "文言・工種・測点・台帳名で検索", autocomplete: "off" });
+          const candidate = (item, other) => {
+            const fieldButton = (key, label) => item[key] ? h("button", { class: "mini", onclick: () => exec([{ op: "SetCaption", photo: photo.uuid, fields: { [key]: item[key] } }]) }, `${label}だけ`) : null;
+            const fields = reusableCaptionFields(item);
+            return h("div", { class: "caption-history-item" },
+              h("div", { class: "caption-history-meta" }, other ? item.ledgerTitle : "この台帳", item.useCount > 1 ? `・${item.useCount}回使用` : ""),
+              item.koushu ? h("div", {}, h("b", {}, "工種："), item.koushu) : null,
+              item.sokuten ? h("div", {}, h("b", {}, "測点："), item.sokuten) : null,
+              item.body ? h("div", { class: "caption-history-body" }, item.body) : null,
+              h("div", { class: "row wrap caption-history-actions" },
+                h("button", { class: "primary mini", onclick: () => exec([{ op: "SetCaption", photo: photo.uuid, fields }]) }, "まとめて反映"),
+                fieldButton("koushu", "工種"), fieldButton("sokuten", "測点"), fieldButton("body", "台帳文")));
+          };
+          const render = () => {
+            const filtered = filterCaptionHistory(L.captionHistory, search.value);
+            const sections = [];
+            if (filtered.current.length) sections.push(h("section", {}, h("h4", {}, "この台帳で使った文言"), ...filtered.current.map(item => candidate(item, false))));
+            if (filtered.other.length) sections.push(h("section", {}, h("h4", {}, "他の台帳で使った文言"), ...filtered.other.map(item => candidate(item, true))));
+            results.replaceChildren(...(sections.length ? sections : [h("p", { class: "muted" }, "一致する履歴はありません。")]));
+          };
+          search.oninput = render;
+          render();
+          return h("details", { class: "caption-history" }, h("summary", {}, `履歴から選ぶ（${allCount}件）`),
+            h("p", { class: "muted" }, "選んだ文言を現在の写真へコピーします。元の台帳は変わりません。"), search, results);
+        };
         const blackboardButtons = photo.sourceKind === "aopic"
           ? [
               h("button", { class: "primary", onclick: () => readBlackboard(photo, c, applyBlackboardFields) }, "aoPICの黒板情報を候補にする"),
@@ -873,6 +908,7 @@ async function renderEditor(main) {
           : [h("button", { class: "primary", onclick: () => readBlackboard(photo, c, applyBlackboardFields) }, "黒板を読み取る（試作）")];
         parts.push(h("div", { class: "slot-photo-preview" }, h("img", { src: repo.thumbUrl(photo) || "", alt: "" })),
           field("koushu", "工種", false), field("sokuten", "測点", false), field("body", "台帳文", true),
+          historyPanel(),
           ...blackboardButtons,
           h("button", { onclick: () => showPhotoDetail(photo.uuid) }, "写真の詳細"),
           h("button", { onclick: () => exec([{ op: "Clear", slot: s.uuid }]).then(refreshLeft) }, "未配置へ戻す"));

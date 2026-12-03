@@ -19,7 +19,7 @@ name: aoALB2 local - Windows build
 
 on:
   push:
-    branches: [feature/aoalb2-local, feature/aoalb2-folder-classification, feature/aoalb2-blackboard-ocr, feature/aoalb2-four-photo-layout]
+    branches: [feature/aoalb2-local, feature/aoalb2-folder-classification, feature/aoalb2-blackboard-ocr, feature/aoalb2-four-photo-layout, feature/aoalb2-caption-history]
     paths: ["aoalb2-local/**", ".github/workflows/aoalb2-local-windows.yml"]
 
 permissions:
@@ -84,7 +84,7 @@ jobs:
       - name: 画面ロジックの自動検証（26件以上）
         shell: pwsh
         run: |
-          node --test --test-reporter=tap app/tests/ledger-model.test.mjs app/tests/leave-guard.test.mjs app/tests/folder-classification.test.mjs app/tests/photo-sort.test.mjs app/tests/ledger-folders.test.mjs app/tests/four-photo-layout.test.mjs | Tee-Object -FilePath node-tests.tap
+          node --test --test-reporter=tap app/tests/ledger-model.test.mjs app/tests/leave-guard.test.mjs app/tests/folder-classification.test.mjs app/tests/photo-sort.test.mjs app/tests/ledger-folders.test.mjs app/tests/four-photo-layout.test.mjs app/tests/caption-history.test.mjs | Tee-Object -FilePath node-tests.tap
           if ($LASTEXITCODE -ne 0) { throw "Nodeテストが失敗しました" }
           $pass = (Select-String -Path node-tests.tap -Pattern '^# pass (\d+)').Matches.Groups[1].Value
           if ([int]$pass -lt 26) { throw "Nodeテストの件数が不足しています（$pass 件）" }

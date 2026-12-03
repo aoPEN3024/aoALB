@@ -427,14 +427,7 @@ pub fn caption_history(conn: &Connection, ledger_uuid: &str) -> Result<CaptionHi
          order by c.updated_at desc",
     )?;
     let rows = stmt.query_map([], |r| {
-        Ok((
-            r.get::<_, String>(0)?,
-            r.get::<_, String>(1)?,
-            r.get::<_, String>(2)?,
-            r.get::<_, String>(3)?,
-            r.get::<_, String>(4)?,
-            r.get::<_, String>(5)?,
-        ))
+        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, String>(4)?, r.get::<_, String>(5)?))
     })?;
 
     let mut history = CaptionHistory::default();
@@ -443,11 +436,7 @@ pub fn caption_history(conn: &Connection, ledger_uuid: &str) -> Result<CaptionHi
     for row in rows {
         let (source_ledger, ledger_title, koushu, sokuten, body, updated_at) = row?;
         let key = (koushu.clone(), sokuten.clone(), body.clone());
-        let (items, index) = if source_ledger == ledger_uuid {
-            (&mut history.current, &mut current_index)
-        } else {
-            (&mut history.other, &mut other_index)
-        };
+        let (items, index) = if source_ledger == ledger_uuid { (&mut history.current, &mut current_index) } else { (&mut history.other, &mut other_index) };
         if let Some(i) = index.get(&key) {
             items[*i].use_count += 1;
         } else {

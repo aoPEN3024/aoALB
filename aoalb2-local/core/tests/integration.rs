@@ -468,10 +468,7 @@ fn caption_history_separates_current_and_other_ledgers_and_deduplicates() {
     ledger::apply_ops(
         &mut p,
         &current,
-        &[
-            Op::SetCaption { photo: ids[0].clone(), fields: fields("上塗り状況") },
-            Op::SetCaption { photo: ids[1].clone(), fields: fields("上塗り状況") },
-        ],
+        &[Op::SetCaption { photo: ids[0].clone(), fields: fields("上塗り状況") }, Op::SetCaption { photo: ids[1].clone(), fields: fields("上塗り状況") }],
     )
     .unwrap();
     ledger::apply_ops(&mut p, &other.uuid, &[Op::SetCaption { photo: ids[2].clone(), fields: fields("足場設置完了") }]).unwrap();

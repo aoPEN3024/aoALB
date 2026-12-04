@@ -11,3 +11,14 @@ export function filterCaptionHistory(history, query = "", limit = 20) {
 export function reusableCaptionFields(item) {
   return Object.fromEntries(KEYS.filter(key => String(item?.[key] || "").trim()).map(key => [key, item[key]]));
 }
+
+// 保存完了後に履歴だけを再取得する。連続保存で古い応答が後から返っても上書きしない。
+export async function refreshCaptionHistory(repo, ledger, uuid, repaint, isCurrent = () => true) {
+  const request = (ledger.captionHistoryRequest || 0) + 1;
+  ledger.captionHistoryRequest = request;
+  const history = await repo.captionHistory(uuid);
+  if (ledger.captionHistoryRequest !== request || !isCurrent()) return false;
+  ledger.captionHistory = history;
+  repaint();
+  return true;
+}

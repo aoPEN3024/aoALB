@@ -117,11 +117,16 @@ struct ProjectState {
     thumb_dir: String,
     original_dir: String,
     report: Option<project::OpenReport>,
+    temporary_location: bool,
 }
 
 fn opened(app: &AppHandle, state: &State<AppState>, p: Project, report: Option<project::OpenReport>) -> Res<ProjectState> {
     let info = p.info()?;
     let root = p.root.clone();
+    let temporary_location = match (root.canonicalize(), std::env::temp_dir().canonicalize()) {
+        (Ok(root), Ok(temp)) => root.starts_with(temp),
+        _ => false,
+    };
     *state.image_root.lock().unwrap() = Some(root.clone());
     let mut g = state.inner.lock().unwrap();
     if let Some(old) = g.project.take() {
@@ -148,6 +153,7 @@ fn opened(app: &AppHandle, state: &State<AppState>, p: Project, report: Option<p
         root: root.to_string_lossy().into(),
         info,
         report,
+        temporary_location,
     })
 }
 

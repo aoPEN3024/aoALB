@@ -134,6 +134,24 @@ fn import_general_jpeg_keeps_original_bytes_and_detects_duplicates() {
 }
 
 #[test]
+fn reimport_repairs_missing_original_without_changing_photo_record() {
+    let t = tempfile::tempdir().unwrap();
+    let mut p = new_project(t.path(), "原寸復旧工事");
+    let files = write_photos(&t.path().join("repair-src"), 1);
+    let source = fs::read(&files[0]).unwrap();
+    let first = import_files(&mut p, files.clone());
+    let uuid = first.photo_uuids[0].clone();
+    let before = photos::list_photos(&p.conn, &PhotoFilter::default()).unwrap().remove(0);
+    fs::remove_file(p.original_path(&uuid)).unwrap();
+    let repaired = import_files(&mut p, files);
+    assert_eq!((repaired.accepted, repaired.repaired, repaired.duplicates), (0, 1, 0));
+    assert_eq!(repaired.photo_uuids, vec![uuid.clone()]);
+    assert_eq!(fs::read(p.original_path(&uuid)).unwrap(), source);
+    let after = photos::list_photos(&p.conn, &PhotoFilter::default()).unwrap().remove(0);
+    assert_eq!((after.uuid, after.photo_number, after.classification), (before.uuid, before.photo_number, before.classification));
+}
+
+#[test]
 fn photo_list_sorting_is_stable_and_whitelisted() {
     let t = tempfile::tempdir().unwrap();
     let mut p = new_project(t.path(), "並び替え工事");

@@ -152,12 +152,17 @@ async function openRoot(root) { try { await opened(await repo.openProject(root))
 async function opened(s) {
   state.project = s; state.info = s.info; state.selection.clear(); state.classUndo = []; state.classRedo = [];
   const r = s.report;
-  if (r?.recoveredAfterCrash) {
-    const lines = ["前回は正常に終了しませんでした。工事データを確認しました。"];
+  if (r?.recoveredAfterCrash || r?.missingOriginals?.length || r?.missingThumbnails) {
+    const lines = [r?.recoveredAfterCrash ? "前回は正常に終了しませんでした。工事データを確認しました。" : "工事データを確認しました。"];
     lines.push(r.integrityOk ? "台帳と分類のデータに問題はありません。" : "データに不整合があります。「バックアップ・復元」から直前のバックアップへ戻してください。");
     if (r.missingOriginals.length) lines.push(`原寸写真が${r.missingOriginals.length}枚見つかりません。工事フォルダを移動・削除していないか確認してください。`);
     if (r.missingThumbnails) lines.push(`一覧用の小さい画像${r.missingThumbnails}枚を作り直しています。`);
     modal("工事データの確認", h("div", {}, ...lines.map(l => h("p", {}, l))), [{ label: "閉じる", primary: true }]);
+  }
+  if (s.temporaryLocation) {
+    modal("保存場所を変更してください", h("div", {},
+      h("p", { class: "warn" }, "この工事はWindowsの一時フォルダにあります。Windowsの整理処理で写真が消える可能性があります。"),
+      h("p", {}, "Documentsなど消去されない場所へ工事フォルダを移し、そのフォルダを開き直してください。")), [{ label: "閉じる", primary: true }]);
   }
   if (r?.unregisteredOriginals) offerRecovery(r.unregisteredOriginals);
   go("photos");
@@ -223,6 +228,7 @@ function showImportResult(r) {
   const bad = r.failures.filter(f => f.kind !== "duplicate");
   const body = h("div", {},
     h("p", { class: "result-line" }, `取り込んだ写真：${r.accepted}枚`),
+    r.repaired ? h("p", { class: "result-line" }, `欠けていた原寸を復旧：${r.repaired}枚`) : null,
     r.folderClassified ? h("p", {}, `フォルダ階層から分類を設定した写真：${r.folderClassified}枚`) : null,
     r.cancelled ? h("p", { class: "warn" }, `途中で中止しました。取り込み済みの${r.accepted}枚は残っています。`) : null,
     dup.length ? h("p", {}, `同じ写真がすでにあるため取り込まなかった写真：${dup.length}枚`) : null,

@@ -134,6 +134,24 @@ fn import_general_jpeg_keeps_original_bytes_and_detects_duplicates() {
 }
 
 #[test]
+fn reimport_repairs_missing_original_without_changing_photo_record() {
+    let t = tempfile::tempdir().unwrap();
+    let mut p = new_project(t.path(), "原寸復旧工事");
+    let files = write_photos(&t.path().join("repair-src"), 1);
+    let source = fs::read(&files[0]).unwrap();
+    let first = import_files(&mut p, files.clone());
+    let uuid = first.photo_uuids[0].clone();
+    let before = photos::list_photos(&p.conn, &PhotoFilter::default()).unwrap().remove(0);
+    fs::remove_file(p.original_path(&uuid)).unwrap();
+    let repaired = import_files(&mut p, files);
+    assert_eq!((repaired.accepted, repaired.repaired, repaired.duplicates), (0, 1, 0));
+    assert_eq!(repaired.photo_uuids, vec![uuid.clone()]);
+    assert_eq!(fs::read(p.original_path(&uuid)).unwrap(), source);
+    let after = photos::list_photos(&p.conn, &PhotoFilter::default()).unwrap().remove(0);
+    assert_eq!((after.uuid, after.photo_number, after.classification), (before.uuid, before.photo_number, before.classification));
+}
+
+#[test]
 fn photo_list_sorting_is_stable_and_whitelisted() {
     let t = tempfile::tempdir().unwrap();
     let mut p = new_project(t.path(), "並び替え工事");
@@ -451,6 +469,37 @@ fn ledger_place_swap_move_blank_pages_and_incremental_writes() {
     let mut f = serde_json::Map::new();
     f.insert("body".into(), serde_json::json!("あ".repeat(1001)));
     assert!(ledger::apply_ops(&mut p, &l, &[Op::SetCaption { photo: ids[2].clone(), fields: f }]).is_err());
+}
+
+#[test]
+fn caption_history_separates_current_and_other_ledgers_and_deduplicates() {
+    let t = tempfile::tempdir().unwrap();
+    let (mut p, current, ids) = ledger_with_photos(t.path(), 5);
+    let other = ledger::create(&mut p, "別の台帳", 1, 3).unwrap();
+    let fields = |body: &str| {
+        let mut values = serde_json::Map::new();
+        values.insert("koushu".into(), serde_json::json!("塗装工"));
+        values.insert("sokuten".into(), serde_json::json!("P1"));
+        values.insert("body".into(), serde_json::json!(body));
+        values
+    };
+    ledger::apply_ops(
+        &mut p,
+        &current,
+        &[Op::SetCaption { photo: ids[0].clone(), fields: fields("上塗り状況") }, Op::SetCaption { photo: ids[1].clone(), fields: fields("上塗り状況") }],
+    )
+    .unwrap();
+    ledger::apply_ops(&mut p, &other.uuid, &[Op::SetCaption { photo: ids[2].clone(), fields: fields("足場設置完了") }]).unwrap();
+
+    let history = ledger::caption_history(&p.conn, &current).unwrap();
+    assert_eq!(history.current.len(), 1);
+    assert_eq!(history.current[0].use_count, 2);
+    assert_eq!(history.current[0].body, "上塗り状況");
+    assert_eq!(history.other.len(), 1);
+    assert_eq!(history.other[0].ledger_title, "別の台帳");
+
+    ledger::trash(&mut p, &other.uuid).unwrap();
+    assert!(ledger::caption_history(&p.conn, &current).unwrap().other.is_empty(), "ごみ箱の台帳は候補に含めない");
 }
 
 #[test]

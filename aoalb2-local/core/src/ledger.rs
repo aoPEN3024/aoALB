@@ -7,7 +7,7 @@ use crate::util::{self, now};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 pub const DEFAULT_SLOTS_PER_PAGE: i64 = 3;
 pub const MAX_SLOTS_PER_PAGE: i64 = 4;
@@ -41,6 +41,24 @@ pub struct Caption {
     pub koushu: Option<String>,
     pub sokuten: Option<String>,
     pub body: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CaptionHistoryItem {
+    pub koushu: String,
+    pub sokuten: String,
+    pub body: String,
+    pub use_count: usize,
+    pub updated_at: String,
+    pub ledger_title: String,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct CaptionHistory {
+    pub current: Vec<CaptionHistoryItem>,
+    pub other: Vec<CaptionHistoryItem>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -390,6 +408,47 @@ pub fn detail(conn: &Connection, uuid: &str) -> Result<LedgerDetail> {
         pages,
         captions,
     })
+}
+
+/// 現在の工事内に保存済みの台帳文言を、現在の台帳と他の台帳に分けて返す。
+/// 候補を選んでも元データは変更せず、画面が SetCaption の入力値としてコピーするだけである。
+pub fn caption_history(conn: &Connection, ledger_uuid: &str) -> Result<CaptionHistory> {
+    let exists: bool = conn.query_row("select exists(select 1 from ledgers where uuid = ?1 and deleted_at is null)", [ledger_uuid], |r| r.get(0))?;
+    if !exists {
+        return Err(AppError::not_found("台帳が見つかりません。"));
+    }
+
+    let mut stmt = conn.prepare(
+        "select c.ledger_uuid, l.title, coalesce(c.koushu, ''), coalesce(c.sokuten, ''), coalesce(c.body, ''), c.updated_at
+         from ledger_captions c
+         join ledgers l on l.uuid = c.ledger_uuid
+         where l.deleted_at is null
+           and (trim(coalesce(c.koushu, '')) <> '' or trim(coalesce(c.sokuten, '')) <> '' or trim(coalesce(c.body, '')) <> '')
+         order by c.updated_at desc",
+    )?;
+    let rows = stmt.query_map([], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, String>(4)?, r.get::<_, String>(5)?))
+    })?;
+
+    let mut history = CaptionHistory::default();
+    let mut current_index: HashMap<(String, String, String), usize> = HashMap::new();
+    let mut other_index: HashMap<(String, String, String), usize> = HashMap::new();
+    for row in rows {
+        let (source_ledger, ledger_title, koushu, sokuten, body, updated_at) = row?;
+        let key = (koushu.clone(), sokuten.clone(), body.clone());
+        let (items, index) = if source_ledger == ledger_uuid { (&mut history.current, &mut current_index) } else { (&mut history.other, &mut other_index) };
+        if let Some(i) = index.get(&key) {
+            items[*i].use_count += 1;
+        } else {
+            index.insert(key, items.len());
+            items.push(CaptionHistoryItem { koushu, sokuten, body, use_count: 1, updated_at, ledger_title });
+        }
+    }
+    for items in [&mut history.current, &mut history.other] {
+        items.sort_by(|a, b| b.use_count.cmp(&a.use_count).then_with(|| b.updated_at.cmp(&a.updated_at)));
+        items.truncate(50);
+    }
+    Ok(history)
 }
 
 // ------------------------------------------------------------------ 作成・ごみ箱

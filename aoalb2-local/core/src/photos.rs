@@ -11,7 +11,7 @@ use crate::util::{self, Cancel, Progress, ProgressFn, now};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::fs::{self, File};
+use std::fs::{self, File, OpenOptions};
 use std::io::{BufReader, Read, Seek};
 use std::path::{Path, PathBuf};
 
@@ -56,6 +56,8 @@ pub struct ImportResult {
     pub batch_uuid: String,
     pub total: u64,
     pub accepted: u64,
+    /// DBにはあるが原寸が欠けていたため、同一SHA-256の取込み元から戻した写真数
+    pub repaired: u64,
     pub duplicates: u64,
     pub failed: u64,
     /// フォルダ階層から分類を設定した写真数
@@ -327,6 +329,47 @@ impl<'a> Importer<'a> {
                 |r| r.get(0),
             )
             .optional()?;
+        // Windowsの一時フォルダ整理などで原寸だけ失われても、同じ写真を再取込みすれば
+        // 台帳配置・分類・写真番号を一切変えずにファイルだけを戻せるようにする。
+        // メールやファイル名では結び付けず、取込み時に再計算したSHA-256の完全一致だけを使う。
+        let mut missing = Vec::new();
+        {
+            let mut stmt = conn.prepare("select uuid from photos where deleted_at is null and sha256 = ?1 order by photo_number")?;
+            let ids = stmt.query_map([&p.sha256], |r| r.get::<_, String>(0))?.collect::<std::result::Result<Vec<_>, _>>()?;
+            for id in ids {
+                if !self.project.original_path(&id).exists() {
+                    missing.push(id);
+                }
+            }
+        }
+        if !missing.is_empty() {
+            let first = self.project.original_path(&missing[0]);
+            fs::rename(&p.tmp, &first)?;
+            for id in &missing[1..] {
+                let dest = self.project.original_path(id);
+                let tmp = self.project.tmp_dir().join(format!("{}.repair.partial", uuid::Uuid::new_v4().simple()));
+                let copied = (|| -> Result<()> {
+                    fs::copy(&first, &tmp)?;
+                    OpenOptions::new().write(true).open(&tmp)?.sync_all()?;
+                    fs::rename(&tmp, &dest)?;
+                    Ok(())
+                })();
+                if let Err(e) = copied {
+                    let _ = fs::remove_file(&tmp);
+                    return Err(e);
+                }
+            }
+            let tx = self.project.conn.unchecked_transaction()?;
+            for id in &missing {
+                let state = if self.project.thumb_path(id).exists() { "ready" } else { "pending" };
+                tx.execute("update photos set thumb_state = ?2 where uuid = ?1", params![id, state])?;
+            }
+            Project::touch(&tx, &self.project.device_id)?;
+            tx.commit()?;
+            self.result.repaired += missing.len() as u64;
+            self.result.photo_uuids.extend(missing);
+            return Ok(());
+        }
         let uid_taken: bool = match &photo_uid {
             Some(u) => conn.query_row("select 1 from photos where photo_uid = ?1", [u], |_| Ok(())).optional()?.is_some(),
             None => false,
@@ -623,6 +666,7 @@ pub fn retry_failures(project: &mut Project, failure_ids: &[i64], opts: ImportOp
             }
         }
         result.accepted += imp.result.accepted;
+        result.repaired += imp.result.repaired;
         result.duplicates += imp.result.duplicates;
         result.failed += imp.result.failed;
         result.photo_uuids.extend(imp.result.photo_uuids);

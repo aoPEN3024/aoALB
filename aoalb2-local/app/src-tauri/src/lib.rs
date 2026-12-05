@@ -117,11 +117,16 @@ struct ProjectState {
     thumb_dir: String,
     original_dir: String,
     report: Option<project::OpenReport>,
+    temporary_location: bool,
 }
 
 fn opened(app: &AppHandle, state: &State<AppState>, p: Project, report: Option<project::OpenReport>) -> Res<ProjectState> {
     let info = p.info()?;
     let root = p.root.clone();
+    let temporary_location = match (root.canonicalize(), std::env::temp_dir().canonicalize()) {
+        (Ok(root), Ok(temp)) => root.starts_with(temp),
+        _ => false,
+    };
     *state.image_root.lock().unwrap() = Some(root.clone());
     let mut g = state.inner.lock().unwrap();
     if let Some(old) = g.project.take() {
@@ -148,6 +153,7 @@ fn opened(app: &AppHandle, state: &State<AppState>, p: Project, report: Option<p
         root: root.to_string_lossy().into(),
         info,
         report,
+        temporary_location,
     })
 }
 
@@ -367,6 +373,11 @@ fn ledger_create(state: State<AppState>, title: String, slots_per_page: i64) -> 
 #[tauri::command]
 fn ledger_detail(state: State<AppState>, uuid: String) -> Res<ledger::LedgerDetail> {
     with_project(&state, |p| ledger::detail(&p.conn, &uuid))
+}
+
+#[tauri::command]
+fn ledger_caption_history(state: State<AppState>, uuid: String) -> Res<ledger::CaptionHistory> {
+    with_project(&state, |p| ledger::caption_history(&p.conn, &uuid))
 }
 
 #[tauri::command]
@@ -628,6 +639,7 @@ pub fn run() {
             ledger_move_to_folder,
             ledger_create,
             ledger_detail,
+            ledger_caption_history,
             ledger_apply,
             ledger_trash,
             ledger_restore,

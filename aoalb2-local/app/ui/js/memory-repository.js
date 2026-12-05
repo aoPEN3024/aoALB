@@ -237,6 +237,28 @@ export class MemoryRepository {
     return clone(l);
   }
   async ledgerDetail(id) { const l = this.ledgers.get(id); if (!l) throw err("台帳が見つかりません。", "not_found"); return clone(l); }
+  async captionHistory(id) {
+    if (!this.ledgers.has(id)) throw err("台帳が見つかりません。", "not_found");
+    const grouped = { current: [], other: [] };
+    const indexes = { current: new Map(), other: new Map() };
+    for (const ledger of this.ledgers.values()) {
+      if (ledger.deletedAt) continue;
+      const scope = ledger.uuid === id ? "current" : "other";
+      for (const caption of Object.values(ledger.captions || {})) {
+        const item = { koushu: caption.koushu || "", sokuten: caption.sokuten || "", body: caption.body || "" };
+        if (!Object.values(item).some(value => value.trim())) continue;
+        const key = JSON.stringify(item);
+        const found = indexes[scope].get(key);
+        if (found != null) grouped[scope][found].useCount++;
+        else {
+          indexes[scope].set(key, grouped[scope].length);
+          grouped[scope].push({ ...item, useCount: 1, updatedAt: ledger.updatedAt, ledgerTitle: ledger.title });
+        }
+      }
+    }
+    for (const items of Object.values(grouped)) items.sort((a, b) => b.useCount - a.useCount || b.updatedAt.localeCompare(a.updatedAt));
+    return clone(grouped);
+  }
   async applyLedgerOps(id, ops) {
     // 画面確認用：failSaves 回だけ一時的な保存失敗を起こす
     if (this.failSaves > 0) { this.failSaves--; await new Promise(res => setTimeout(res, 5)); throw err("保存先に書き込めません。", "internal"); }

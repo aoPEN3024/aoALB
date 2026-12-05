@@ -7,6 +7,7 @@ import { makeDraggable, onDrop } from "./pointer-drag.js";
 import { drawThumb, releaseCanvas } from "./thumb-loader.js";
 import { LeaveGuard, createExitHandler, describeOps } from "./leave-guard.js";
 import { candidateFromAopic, candidateFromOcr } from "./blackboard-reader.js";
+import { filterCaptionHistory, reusableCaptionFields, refreshCaptionHistory } from "./caption-history.js";
 
 const repo = createRepository();
 const FIELDS = ["koushu", "shubetsu", "saibetsu", "sokuten", "tekiyo"];
@@ -151,12 +152,17 @@ async function openRoot(root) { try { await opened(await repo.openProject(root))
 async function opened(s) {
   state.project = s; state.info = s.info; state.selection.clear(); state.classUndo = []; state.classRedo = [];
   const r = s.report;
-  if (r?.recoveredAfterCrash) {
-    const lines = ["前回は正常に終了しませんでした。工事データを確認しました。"];
+  if (r?.recoveredAfterCrash || r?.missingOriginals?.length || r?.missingThumbnails) {
+    const lines = [r?.recoveredAfterCrash ? "前回は正常に終了しませんでした。工事データを確認しました。" : "工事データを確認しました。"];
     lines.push(r.integrityOk ? "台帳と分類のデータに問題はありません。" : "データに不整合があります。「バックアップ・復元」から直前のバックアップへ戻してください。");
     if (r.missingOriginals.length) lines.push(`原寸写真が${r.missingOriginals.length}枚見つかりません。工事フォルダを移動・削除していないか確認してください。`);
     if (r.missingThumbnails) lines.push(`一覧用の小さい画像${r.missingThumbnails}枚を作り直しています。`);
     modal("工事データの確認", h("div", {}, ...lines.map(l => h("p", {}, l))), [{ label: "閉じる", primary: true }]);
+  }
+  if (s.temporaryLocation) {
+    modal("保存場所を変更してください", h("div", {},
+      h("p", { class: "warn" }, "この工事はWindowsの一時フォルダにあります。Windowsの整理処理で写真が消える可能性があります。"),
+      h("p", {}, "Documentsなど消去されない場所へ工事フォルダを移し、そのフォルダを開き直してください。")), [{ label: "閉じる", primary: true }]);
   }
   if (r?.unregisteredOriginals) offerRecovery(r.unregisteredOriginals);
   go("photos");
@@ -222,6 +228,7 @@ function showImportResult(r) {
   const bad = r.failures.filter(f => f.kind !== "duplicate");
   const body = h("div", {},
     h("p", { class: "result-line" }, `取り込んだ写真：${r.accepted}枚`),
+    r.repaired ? h("p", { class: "result-line" }, `欠けていた原寸を復旧：${r.repaired}枚`) : null,
     r.folderClassified ? h("p", {}, `フォルダ階層から分類を設定した写真：${r.folderClassified}枚`) : null,
     r.cancelled ? h("p", { class: "warn" }, `途中で中止しました。取り込み済みの${r.accepted}枚は残っています。`) : null,
     dup.length ? h("p", {}, `同じ写真がすでにあるため取り込まなかった写真：${dup.length}枚`) : null,
@@ -620,8 +627,13 @@ async function renderEditor(main) {
   let detail;
   try { detail = await repo.ledgerDetail(uuid); } catch (e) { toast(message(e), "error"); return go("ledgers"); }
   if (detail.deletedAt) { toast("ごみ箱の台帳は編集できません。先に元に戻してください。", "error"); return go("ledgers"); }
-  const photosById = new Map((await repo.listPhotos({ ledgerUuid: uuid })).concat(await repo.listPhotos({ ledgerUuid: uuid, trashed: true })).map(p => [p.uuid, p]));
-  const L = state.ledger = { uuid, detail, confirmed: clone(detail), undo: [], redo: [], selectedSlot: null, photosById, queue: null, filter: { unplacedOnly: true } };
+  const [activePhotos, trashedPhotos, captionHistory] = await Promise.all([
+    repo.listPhotos({ ledgerUuid: uuid }),
+    repo.listPhotos({ ledgerUuid: uuid, trashed: true }),
+    repo.captionHistory(uuid).catch(() => ({ current: [], other: [] })),
+  ]);
+  const photosById = new Map(activePhotos.concat(trashedPhotos).map(p => [p.uuid, p]));
+  const L = state.ledger = { uuid, detail, confirmed: clone(detail), undo: [], redo: [], selectedSlot: null, photosById, captionHistory, captionHistoryOpen: false, captionHistoryQuery: "", captionHistoryRequest: 0, queue: null, filter: { unplacedOnly: true } };
   state.selection.clear();
   const statusEl = document.getElementById("save-status");
   const showStatus = (s, err) => {
@@ -636,7 +648,11 @@ async function renderEditor(main) {
     onStatus: showStatus,
     onSaved: (result, morePending) => {
       L.confirmed = result.detail;
-      if (!morePending) { L.detail = result.detail; draw(); }
+      if (!morePending) {
+        L.detail = result.detail;
+        draw();
+        refreshCaptionHistory(repo, L, uuid, () => drawRight(true), () => state.ledger === L).catch(() => {});
+      }
       if (result.skippedPhotos?.length) toast(`${result.skippedPhotos.length}枚はこの台帳に配置済みのため飛ばしました。`);
     },
     onRejected: (e, ops) => {
@@ -836,10 +852,10 @@ async function renderEditor(main) {
     return h("div", { class: "page cover-page", onclick: () => { L.selectedSlot = "cover"; drawRight(); } },
       h("div", { class: "cv title" }, d.cover.title), h("div", { class: "cv koushu" }, d.cover.koushu), h("div", { class: "cv project" }, d.cover.project), h("div", { class: "cv contractor" }, d.cover.contractor));
   }
-  function drawRight() {
+  function drawRight(force = false) {
     const d = L.detail;
     const f = L.selectedSlot && L.selectedSlot !== "cover" ? findSlot(d, L.selectedSlot) : null;
-    if (document.activeElement && right.contains(document.activeElement) && right.dataset.for === String(L.selectedSlot)) return; // 入力中は作り直さない
+    if (!force && document.activeElement && right.contains(document.activeElement) && right.dataset.for === String(L.selectedSlot)) return; // 入力中は作り直さない
     right.dataset.for = String(L.selectedSlot);
     const parts = [h("h2", {}, "台帳の設定")];
     parts.push(h("label", { class: "check" }, h("input", { type: "checkbox", checked: d.showCover, onchange: e => exec([{ op: "SetShowCover", show: e.target.checked }]) }), "表紙を付ける"));
@@ -865,6 +881,35 @@ async function renderEditor(main) {
             c.manual[key] ? h("button", { class: "mini", onclick: () => exec([{ op: "SetCaption", photo: photo.uuid, fields: { [key]: null } }]) }, `自動に戻す（${auto || "空欄"}）`) : null);
         };
         const applyBlackboardFields = fields => exec([{ op: "SetCaption", photo: photo.uuid, fields }]);
+        const historyPanel = () => {
+          const allCount = L.captionHistory.current.length + L.captionHistory.other.length;
+          if (!allCount) return h("p", { class: "muted" }, "再利用できる保存済み文言はまだありません。");
+          const results = h("div", { class: "caption-history-results" });
+          const search = h("input", { type: "search", value: L.captionHistoryQuery, placeholder: "文言・工種・測点・台帳名で検索", autocomplete: "off" });
+          const candidate = (item, other) => {
+            const fieldButton = (key, label) => item[key] ? h("button", { class: "mini", onclick: () => exec([{ op: "SetCaption", photo: photo.uuid, fields: { [key]: item[key] } }]) }, `${label}だけ`) : null;
+            const fields = reusableCaptionFields(item);
+            return h("div", { class: "caption-history-item" },
+              h("div", { class: "caption-history-meta" }, other ? item.ledgerTitle : "この台帳", item.useCount > 1 ? `・${item.useCount}回使用` : ""),
+              item.koushu ? h("div", {}, h("b", {}, "工種："), item.koushu) : null,
+              item.sokuten ? h("div", {}, h("b", {}, "測点："), item.sokuten) : null,
+              item.body ? h("div", { class: "caption-history-body" }, item.body) : null,
+              h("div", { class: "row wrap caption-history-actions" },
+                h("button", { class: "primary mini", onclick: () => exec([{ op: "SetCaption", photo: photo.uuid, fields }]) }, "まとめて反映"),
+                fieldButton("koushu", "工種"), fieldButton("sokuten", "測点"), fieldButton("body", "台帳文")));
+          };
+          const render = () => {
+            const filtered = filterCaptionHistory(L.captionHistory, L.captionHistoryQuery);
+            const sections = [];
+            if (filtered.current.length) sections.push(h("section", {}, h("h4", {}, "この台帳で使った文言"), ...filtered.current.map(item => candidate(item, false))));
+            if (filtered.other.length) sections.push(h("section", {}, h("h4", {}, "他の台帳で使った文言"), ...filtered.other.map(item => candidate(item, true))));
+            results.replaceChildren(...(sections.length ? sections : [h("p", { class: "muted" }, "一致する履歴はありません。")]));
+          };
+          search.oninput = () => { L.captionHistoryQuery = search.value; render(); };
+          render();
+          return h("details", { class: "caption-history", open: L.captionHistoryOpen, ontoggle: e => { L.captionHistoryOpen = e.currentTarget.open; } }, h("summary", {}, `履歴から選ぶ（${allCount}件）`),
+            h("p", { class: "muted" }, "選んだ文言を現在の写真へコピーします。元の台帳は変わりません。"), search, results);
+        };
         const blackboardButtons = photo.sourceKind === "aopic"
           ? [
               h("button", { class: "primary", onclick: () => readBlackboard(photo, c, applyBlackboardFields) }, "aoPICの黒板情報を候補にする"),
@@ -873,6 +918,7 @@ async function renderEditor(main) {
           : [h("button", { class: "primary", onclick: () => readBlackboard(photo, c, applyBlackboardFields) }, "黒板を読み取る（試作）")];
         parts.push(h("div", { class: "slot-photo-preview" }, h("img", { src: repo.thumbUrl(photo) || "", alt: "" })),
           field("koushu", "工種", false), field("sokuten", "測点", false), field("body", "台帳文", true),
+          historyPanel(),
           ...blackboardButtons,
           h("button", { onclick: () => showPhotoDetail(photo.uuid) }, "写真の詳細"),
           h("button", { onclick: () => exec([{ op: "Clear", slot: s.uuid }]).then(refreshLeft) }, "未配置へ戻す"));
